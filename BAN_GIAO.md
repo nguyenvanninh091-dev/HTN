@@ -1,17 +1,15 @@
 # Bàn giao giao tiếp GPIO DATA + CLK trên ESP32
 
-Hai task trên hai core của cùng một ESP32 trao đổi qua hai dây GPIO. Ứng dụng chọn payload bằng cách gọi `gpio_link_write(data, length)`. Mã khởi động cấu hình đường truyền và tạo task RX. Việc gửi bắt đầu khi ứng dụng gọi hàm ghi. [`main.c`](main/main.c)
-
 ## 1. Đấu dây và chạy demo
 
-| Dây      | Chân phát      | Chân nhận      | Vai trò                                                       |
-| --------- | ---------------- | ---------------- | -------------------------------------------------------------- |
-| DATA      | GPIO4 · Core 0  | GPIO19 · Core 1 | Yêu cầu START, `LEN + SEQ`, payload, CRC8                  |
-| CLK / ACK | GPIO18 · Core 1 | GPIO5 · Core 0  | Báo sẵn sàng, nhịp lấy mẫu và xung xác nhận sau khung |
+| Dây | Chân phát | Chân nhận | Chức năng |
+| --- | --- | --- | --- |
+| DATA | GPIO4, Core 0 | GPIO19, Core 1 | START, header, payload và CRC-8 |
+| CLK/ACK | GPIO18, Core 1 | GPIO5, Core 0 | READY, cạnh yêu cầu bit và ACK |
 
-`app_main()` chạy trên Core 0 và gọi `gpio_link_write()`. Task `gpio_rx` chạy trên Core 1 và gọi `gpio_link_read()`. Cả DATA và CLK ở mức cao khi rảnh. USB UART dùng để đọc log ở **115200 baud**. Hai dây GPIO mang dữ liệu của giao thức.
+Dùng một bo ESP32-WROOM-32. Cả DATA và CLK ở mức cao khi rảnh. Firmware dùng CPU 240 MHz theo `sdkconfig.defaults` và bản build đã kiểm tra. Nếu dùng một `sdkconfig` có sẵn từ bản khác, kiểm tra lại `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240`. [Cấu hình mặc định](sdkconfig.defaults)
 
-Mở ESP-IDF Terminal tại `D:\HTN\HTN`, nối dây và chạy các lệnh sau. Đổi `COM22` nếu Windows cấp cổng khác cho bo.
+Mở ESP-IDF Terminal tại thư mục dự án, nối hai dây rồi chạy lần lượt. Phiên bản đã build bằng ESP-IDF 6.0.1. Đổi `COM22` nếu Windows cấp cổng khác cho bo.
 
 ```powershell
 idf.py build
@@ -19,117 +17,87 @@ idf.py -p COM22 flash
 idf.py -p COM22 monitor
 ```
 
-[`main/CMakeLists.txt`](main/CMakeLists.txt) đăng ký `main.c`, tạo firmware [`build/HTN.bin`](build/HTN.bin). Mở monitor rồi bấm EN/RST để đo lại. Demo gọi API từ `app_main()` trên Core 0 sau khi RX sẵn sàng.
+Bản build sinh `build/HTN.bin`. Dùng USB UART ở **115200 baud** để xem log. Bấm EN/RST để chạy lại demo. Mỗi lần khởi động, `app_main()` trên Core 0 gửi một khung sau khi task RX trên Core 1 báo sẵn sàng. [Khai báo thành phần](main/CMakeLists.txt)
+
+## 2. Đổi payload
+
+Sửa dữ liệu trong `app_main()` ở cuối mã nguồn. Ví dụ đang dùng trong bản đã kiểm tra. [Mã nguồn](main/main.c)
 
 ```c
 const char *data = "hahaha";
 gpio_link_write(data, strlen(data));
 ```
 
-`data` do ứng dụng cung cấp. Với chuỗi văn bản, truyền `strlen(data)`. Với mảng byte, truyền số byte cần gửi, kể cả byte `0x00`. Hàm trả số byte khi có ACK, `0` với độ dài 0 và `-1` nếu con trỏ rỗng với độ dài khác 0 hoặc độ dài vượt 2.048 byte.
-
-## 2. Khung truyền và cách lấy mẫu
-
-```text
-DATA  [ Yêu cầu START ] [ LEN + SEQ 1 hoặc 3 B ] [ Payload 1–2048 B ] [ CRC8 1 B ]
-CLK   [ RX sẵn sàng   ] [             8 nhịp cho mỗi byte              ] [ ACK ]
-```
-
-| Thành phần  | Cách mã hóa                                                                                                                                                                                                                                                                                                                                           |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| START         | TX kéo DATA thấp để đánh thức RX bằng ngắt GPIO. RX báo sẵn sàng bằng xung thấp 12 µs trên CLK. Lần đầu, TX thấy đủ xung thì đưa DATA lên cao sớm. Nếu không thấy đủ xung hoặc đang gửi lại, TX giữ DATA thấp ít nhất 160 µs. RX đợi cạnh lên của DATA rồi giữ khoảng nghỉ 24 µs trước nhịp đầu. |
-| `LEN + SEQ` | Bit 7 của byte đầu là `SEQ`, 7 bit thấp là `LEN`. Giá trị `LEN` từ 1 đến 127 là độ dài trực tiếp. Giá trị 0 báo RX đọc thêm hai byte độ dài, byte thấp trước, cho payload 128–2.048 byte.                                                                                                                            |
-| Payload       | Các byte ứng dụng cần gửi. Ví dụ `hahaha` có 6 byte ASCII `68 61 68 61 68 61` (hex).                                                                                                                                                                                                                                                         |
-| CRC8          | Một byte tính trên toàn bộ `LEN + SEQ` và payload bằng `esp_rom_crc8_le(0, ...)`. RX kiểm tra CRC trước khi gửi ACK.                                                                                                                                                                                                                      |
-
-Core 1 kéo **CLK xuống thấp** để bắt đầu một bit. Core 0 thấy mức thấp thì đặt bit lên DATA và giữ tới khi CLK lên cao. Core 1 **đọc DATA ngay trước khi đưa CLK lên cao**. Mỗi byte truyền từ bit thấp đến bit cao. CLK đặt danh định **1,2 MHz** và được tạo bằng phần mềm. Với 6 byte payload, `LEN + SEQ` 1 byte, payload 6 byte và CRC8 1 byte tạo **64 nhịp CLK**. Với khung dài, RX chèn khoảng nghỉ 64 µs giữa các nhóm 128 byte để hai core có thể xử lý ngắt.
-
-### ACK, timeout và gửi lại
-
-- Ở lần thử đầu, TX chờ cạnh xuống của READY tối đa 80 µs và cạnh lên tiếp theo tối đa 40 µs. RX chờ DATA lên cao tối đa 320 µs sau khi phát READY. Nếu hết thời gian chờ, RX quay về chờ yêu cầu mới.
-- Khi CRC đúng, RX đợi 40 µs rồi kéo CLK thấp một lần. Xung dài **24 µs cho `seq=0`** hoặc **48 µs cho `seq=1`**. TX chấp nhận độ rộng trong khoảng ±8 µs quanh giá trị tương ứng.
-- TX chờ xung ACK bắt đầu tối đa **6 ms** sau khi gửi xong. Nếu mất CLK, hết hạn chờ hoặc ACK sai độ rộng, TX đợi rồi gửi lại đúng khung với cùng `seq`. Những lần lỗi đầu cách nhau một tick FreeRTOS. Từ lần lỗi thứ tư, TX chờ 50 ms giữa các lần thử.
-- TX chỉ đổi `seq` sau ACK hợp lệ. Khi RX gặp lại một khung hợp lệ mang cùng `seq` với khung vừa nhận, RX vẫn trả ACK và bỏ bản trùng. Nhờ vậy, việc mất ACK chỉ làm truyền lại trên dây.
-
-## 3. Lưu đồ xử lý
-
-### TX trên Core 0
-
-```markdown
-flowchart TD
-    A[Chờ lời gọi gpio_link_write] --> B[Tạo LEN + SEQ, payload và CRC8]
-    B --> C[Bắt đầu đo thời gian]
-    C --> D[Kéo DATA thấp để yêu cầu START]
-    D --> P{Lần đầu và thấy đủ xung READY?}
-    P -- Có --> R[Đưa DATA lên cao sớm]
-    P -- Không --> S[Giữ DATA thấp đủ 160 µs rồi đưa lên cao]
-    R --> E[Gửi từng bit theo CLK của RX]
-    S --> E
-    E --> F{Gửi đủ bit và nhận đúng ACK?}
-    F -- Có --> G[Đổi seq và kết thúc đo]
-    F -- Lỗi hoặc timeout --> H[Tăng retries và chờ gửi lại]
-    H --> D
-    G --> I[In log rồi trả số byte đã gửi]
-```
-
-### RX trên Core 1
+Khi gửi mảng byte, truyền độ dài thật của mảng. Ví dụ, gửi cả byte `0x00` ở giữa.
 
 ```c
-flowchart TD
-    A[Bật ngắt DATA và chờ yêu cầu START] --> B[Phát xung READY 12 µs trên CLK]
-    B --> J{DATA lên cao trước timeout?}
-    J -- Không --> K[Đưa CLK về mức cao]
-    K --> A
-    J -- Có --> C[Chờ 24 µs rồi phát nhịp đọc LEN + SEQ]
-    C --> D{Độ dài từ 1 đến 2048 byte?}
-    D -- Không --> A
-    D -- Có --> E[Đọc payload và CRC8 theo CLK]
-    E --> F{CRC đúng?}
-    F -- Không --> A
-    F -- Có --> G[Phát ACK trên CLK theo seq]
-    G --> H{Trùng seq vừa nhận?}
-    H -- Có --> A
-    H -- Không --> I[Lưu seq và giao payload cho ứng dụng]
-    I --> A
+const uint8_t data[] = {0x41, 0x00, 0x42};
+gpio_link_write(data, sizeof(data));
 ```
 
-## 4. Cách đo goodput và đọc log
+Hàm ghi hỗ trợ 1–2.048 byte và trả số byte sau khi có ACK hợp lệ. Độ dài 0 trả 0. Con trỏ `NULL` với độ dài khác 0 hoặc độ dài vượt 2.048 byte trả `-1`. Chỉ gọi hàm ghi từ task TX. Ở phía nhận, vùng nhớ trả về qua `gpio_link_read(&payload)` được dùng lại ở lần gọi kế tiếp.
 
-1. Giữ cùng chiều dài dây và payload khi so sánh. Mở monitor 115200 baud rồi cho ứng dụng gọi `gpio_link_write(data, length)` để chạy một lần đo mới.
-2. TX lấy `t_start` bằng `esp_timer_get_time()` ngay trước lần phát START đầu tiên, sau khi đã chuẩn bị header và CRC. TX lấy `t_end` sau khi kiểm tra ACK hợp lệ. Thời gian này bao gồm START, truyền khung, kiểm tra CRC phía RX, ACK và các lần chờ hoặc gửi lại nếu có. Thời gian khởi động bo, chuẩn bị khung và in log nằm ngoài khoảng đo.
-3. RX chấp nhận khung theo độ dài và CRC8. TX in `BENCHMARK PASS` sau khi nhận ACK hợp lệ. Dùng các dòng này để tính và so sánh goodput.
-
-Log `gpio_tx` hiện payload đã gửi. Log `gpio_rx` hiện payload đã nhận và số thứ tự ACK đã trả trên CLK. Mỗi dòng hiển thị tối đa 16 byte, gồm hex và cột ASCII. Cột ASCII dùng dấu `.` cho byte không in được. Số byte TX nằm ở `payload_bytes` trong `BENCHMARK PASS`.
+## 3. Khung và trình tự truyền
 
 ```text
-elapsed_us = t_end - t_start
-goodput_B/s = payload_bytes × 1 000 000 / elapsed_us
+DATA      START           [ Header | Payload | CRC-8 ]
+CLK/ACK        READY      [ 1 cạnh CLK cho mỗi bit   ] ACK
 ```
 
-Chỉ các byte payload được tính vào tử số. START, header, CRC, ACK và các bản gửi lại tiêu tốn thời gian trên đường truyền. Firmware lấy phần nguyên theo B/s. Muốn đổi sang kB/s, chia cho 1.000. Muốn đổi sang kbit/s, nhân với 8 rồi chia cho 1.000.
+- **Header** có 1 byte với payload 1–127 byte và 3 byte với payload 128–2.048 byte. Bit 7 của byte đầu là `SEQ`. Bảy bit thấp mang độ dài ngắn hoặc bằng 0 để báo hai byte độ dài tiếp theo, byte thấp trước.
+- **Payload và CRC** dùng đúng số byte ứng dụng yêu cầu. CRC-8 chiếm 1 byte và kiểm tra cả header lẫn payload.
+- **DDR** dùng cả cạnh lên và cạnh xuống của CLK. Sau mỗi cạnh, TX đặt một bit, RX chờ đủ chu kỳ CPU rồi lấy mẫu. Mỗi byte truyền bit thấp trước. Mẫu `hahaha` dùng 64 cạnh cho 8 byte khung.
+- **ACK** được phát trên CLK sau khi kiểm tra khung. Xung thấp danh định 2 µs cho `SEQ=0` hoặc 4 µs cho `SEQ=1`. TX chờ cạnh đầu ACK tối đa 64 µs cho khung đến 128 byte, hoặc 6 ms cho khung lớn hơn. TX gửi lại cùng số thứ tự nếu mất READY, mất CLK hoặc thiếu ACK hợp lệ.
+- **Thích nghi** bắt đầu ở 2,4 MHz. RX hạ một bậc khi START, độ dài hoặc CRC lỗi. Các mức lần lượt là 2,4 → 2,0 → 1,5 → 0,75 → 0,375 MHz. Sau 8 khung mới hợp lệ liên tiếp ở mức thấp hơn, RX tăng một bậc.
+
+```mermaid
+sequenceDiagram
+    participant TX as TX · Core 0
+    participant RX as RX · Core 1
+    TX->>RX: Kéo DATA thấp để phát START
+    RX-->>TX: Kéo CLK thấp để báo READY
+    TX->>RX: Đưa DATA lên cao
+    RX-->>TX: Đưa CLK lên cao
+    loop Mỗi bit của header, payload và CRC-8
+        RX-->>TX: Đổi mức CLK
+        TX->>RX: Đặt bit trên DATA
+        Note right of RX: Chờ đủ chu kỳ CPU rồi lấy mẫu
+    end
+    alt Độ dài và CRC hợp lệ
+        RX-->>TX: Trả ACK 2 hoặc 4 µs theo SEQ
+        Note over TX,RX: TX đảo SEQ sau ACK hợp lệ. RX chỉ giao khung mới.
+    else Khung lỗi
+        Note over TX,RX: TX hết hạn chờ ACK và thử lại với cùng SEQ
+    end
+```
+
+## 4. Đọc log và đo goodput
+
+Log sau được ghi trên COM22 với mã ELF bắt đầu bằng `6584ca94c`.
 
 ```text
-I (270) gpio_clk: BENCHMARK PASS payload_bytes=6 elapsed_us=237, retries=0, goodput=25316 B/s, clk_hz=1200000
+I (271) gpio_clk: BENCHMARK PASS payload_bytes=6 elapsed_us=37, retries=0, goodput=1297297 bit/s
+I (271) gpio_rx: ACK seq=0, DDR target_clk_hz=2400000
+I (271) gpio_tx: 68 61 68 61 68 61                               |hahaha|
+I (271) gpio_rx: 68 61 68 61 68 61                               |hahaha|
 ```
 
-| Trường              | Cách đọc                                                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------- |
-| `I (270)`           | Log mức Info ở khoảng 270 ms kể từ khi khởi động. Thời gian của khung nằm ở `elapsed_us`. |
-| `BENCHMARK PASS`    | RX kiểm tra CRC hợp lệ và TX nhận được ACK.                                                     |
-| `payload_bytes=6`   | Số byte hữu ích của khung demo.                                                                     |
-| `elapsed_us=237`    | Thời gian từ lần START đầu đến ACK được chấp nhận.                                          |
-| `retries=0`         | Số lần gửi thêm sau lần thử đầu tiên.                                                          |
-| `goodput=25316 B/s` | `6 × 1.000.000 / 237`, xấp xỉ 25,32 kB/s.                                                          |
-| `clk_hz=1200000`    | Tần số CLK danh định đặt trong firmware.                                                          |
+| Trường | Ý nghĩa |
+| --- | --- |
+| `BENCHMARK PASS` | TX đã nhận ACK hợp lệ. Đối chiếu thêm byte giữa hai dòng TX/RX để xác nhận nội dung. |
+| `payload_bytes=6` | Số byte hữu ích trong khung. |
+| `elapsed_us=37` | Thời gian tính từ lần phát START đầu tiên đến ACK được chấp nhận. |
+| `retries=0` | Khung được xác nhận ở lần thử đầu. |
+| `goodput=1297297 bit/s` | Phần nguyên của `6 × 8 × 1.000.000 / 37`. |
+| `ACK seq=0` | RX đã gửi xung ACK cho khung có `SEQ=0`. |
+| `DDR target_clk_hz=2400000` | Mức cấu hình CLK mà RX dùng cho khung. |
 
-Nếu bốn lần thử đầu đều lỗi, firmware in một dòng `BENCHMARK WAIT`. `first_ready=1` nghĩa là TX đã thấy xung READY ở lần đầu. `stage=data_clk` nghĩa là lần thử thứ tư thiếu nhịp CLK để gửi hết khung. `stage=ack` nghĩa là TX đã gửi hết khung và chưa nhận được ACK hợp lệ. Firmware tiếp tục gửi lại để phục hồi khi đường truyền hoạt động trở lại.
+Goodput dùng số bit payload chia cho tổng thời gian đến ACK, kể cả các lần chờ và gửi lại nếu có. Một dòng payload in tối đa 16 byte theo hex và ASCII. Các byte không in được xuất hiện dưới dạng dấu chấm ở cột ASCII.
 
-Kết quả trên COM22 với payload `hahaha` ở bản DATA + CLK dùng CRC8, trước khi đổi tên và sắp lại mã nguồn.
+Khi bốn lần thử đầu đều lỗi, TX in `Waiting for link` một lần rồi tiếp tục thử. Kiểm tra cặp dây GPIO4–GPIO19 và GPIO18–GPIO5. Nếu thấy `BENCHMARK PASS` sau khi đường truyền hoạt động trở lại, đọc `retries` để biết số lần gửi lại và đối chiếu dữ liệu RX.
 
-| Lần | Trạng thái | Thời gian đến ACK | Retry |    Goodput |
-| ---- | ------------ | -------------------: | ----: | ---------: |
-| 1    | PASS         |              237 µs |     0 | 25.316 B/s |
-| 2    | PASS         |              238 µs |     0 | 25.210 B/s |
-| 3    | PASS         |              238 µs |     0 | 25.210 B/s |
+## 5. Kết quả bàn giao
 
-Đây là goodput của **một khung 6 byte**, tính đến ACK. Chiều dài dây của lần đo này chưa được ghi lại. Để so sánh các cấu hình dây, ghi riêng chiều dài dây DATA và dây CLK, giữ nguyên firmware và payload, rồi ghi `PASS`, `elapsed_us`, `retries` và `goodput` qua nhiều lần reset cho mỗi cấu hình. Với dây bị ngắt, TX tiếp tục thử nên có thể chưa thấy dòng `BENCHMARK` cho tới khi khung được xác nhận.
+Bản `6584ca94c` đã chạy trên bo qua **5 lần reset**, cả 5 lượt đều nhận đúng `hahaha` và có **0 lần gửi lại**. Mỗi lượt mất **37–38 µs**, đạt **1,26–1,30 Mbit/s** ở mức CLK mục tiêu 2,4 MHz. Chiều dài hai dây ở cấu hình này chưa được ghi lại.
+
+Kết quả đo theo chiều dài dây, đổi mức CLK thực tế và phục hồi sau khi nối lại dây đang để trống trong báo cáo. Để kiểm tra quá trình tăng tốc sau 8 khung mới hợp lệ, gửi nhiều khung liên tiếp trong cùng phiên chạy. Demo mặc định gửi một khung mỗi lần reset. [Báo cáo và bảng thực nghiệm](BAO_CAO.md)
