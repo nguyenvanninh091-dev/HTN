@@ -18,7 +18,9 @@ Thiết kế giao tiếp giữa task TX và task RX chạy trên hai nhân của
 | DATA | GPIO4, Core 0 | GPIO19, Core 1 | START và các bit của khung |
 | CLK/ACK | GPIO18, Core 1 | GPIO5, Core 0 | READY, nhịp yêu cầu bit và xung ACK |
 
-`app_main()` chạy trên Core 0 và gọi `gpio_link_write(data, length)` sau khi task RX báo sẵn sàng. Task RX chạy trên Core 1 và nhận bằng `gpio_link_read(&payload)`. Ứng dụng truyền con trỏ và số byte, nên payload có thể chứa giá trị `0x00`. [Mã nguồn](main/main.c)
+`app_main()` trên Core 0 tạo task RX trên Core 1. Task RX gọi `gpio_link_driver_install(&link_config)` để áp dụng cấu hình trong `main.c`, báo sẵn sàng rồi nhận bằng `gpio_link_read()`. Core 0 gửi bằng `gpio_link_write(data, length)`. Ứng dụng truyền con trỏ và số byte, nên payload có thể chứa giá trị `0x00`. [Ứng dụng](main/main.c) · [Giao thức](components/gpio_link/gpio_link.c) · [Điều khiển GPIO](components/gpio_link/gpio_phy.c)
+
+Các phép đo ở mục 5 dùng bản DDR có mã ELF ghi trong bảng thực nghiệm. Phiên bản component còn hỗ trợ truyền theo chu kỳ CPU cho payload đến 16 byte ở 240 MHz. [Cách chọn chế độ truyền](BAN_GIAO.md)
 
 ### 3.1. Định dạng khung
 

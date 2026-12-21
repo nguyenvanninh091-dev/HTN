@@ -19,9 +19,21 @@ idf.py -p COM22 monitor
 
 Bản build sinh `build/HTN.bin`. Dùng USB UART ở **115200 baud** để xem log. Bấm EN/RST để chạy lại demo. Mỗi lần khởi động, `app_main()` trên Core 0 gửi một khung sau khi task RX trên Core 1 báo sẵn sàng. [Khai báo thành phần](main/CMakeLists.txt)
 
-## 2. Đổi payload
+## 2. Cấu trúc mã nguồn và cách đổi payload
 
-Sửa dữ liệu trong `app_main()` ở cuối mã nguồn. Ví dụ đang dùng trong bản đã kiểm tra. [Mã nguồn](main/main.c)
+| File | Trách nhiệm |
+| --- | --- |
+| [main.c](main/main.c) | Cấu hình chân, tốc độ và task, gửi mẫu 79 byte, tính goodput và in TX/RX dạng hex và ASCII. |
+| [gpio_link.h](components/gpio_link/include/gpio_link.h) | Kiểu cấu hình, API cài đặt, đọc, ghi và truy vấn thống kê. |
+| [gpio_link.c](components/gpio_link/gpio_link.c) | Đóng khung, kiểm tra CRC, loại bản trùng, gửi lại và ghi nhận thời gian từ START đến ACK. |
+| [gpio_phy.h](components/gpio_link/gpio_phy.h) | Khai báo nội bộ dùng chung giữa giao thức và phần điều khiển GPIO. |
+| [gpio_phy.c](components/gpio_link/gpio_phy.c) | Cấu hình chân, ngắt, đồng bộ, lấy mẫu, tạo ACK và điều chỉnh tốc độ. |
+
+Sửa `link_config` trong `main.c` để chọn bốn chân GPIO khác nhau thuộc nhóm 0–31, năm mức CLK từ cao xuống thấp và tùy chọn `enable_burst`. Trong `app_main()`, Core 0 tạo task RX trên Core 1. Task RX gọi `gpio_link_driver_install(&link_config)` một lần, báo sẵn sàng rồi gọi `gpio_link_read(data, sizeof(data))`. Hàm đọc chờ dữ liệu hợp lệ và trả số byte đã chép. Nếu bộ đệm nhỏ, lần đọc tiếp theo trả phần còn lại của khung.
+
+Hàm `benchmark_write()` ở Core 0 gọi `gpio_link_write()`, lấy thời gian và số lần gửi lại qua `gpio_link_get_tx_stats()` rồi tính goodput. Khi chỉ cần truyền dữ liệu, gọi trực tiếp hàm ghi.
+
+Để thử payload 6 byte, đổi chuỗi mẫu trong `app_main()`. Ví dụ gọi API sau khi khởi tạo như sau.
 
 ```c
 const char *data = "hahaha";
@@ -35,7 +47,9 @@ const uint8_t data[] = {0x41, 0x00, 0x42};
 gpio_link_write(data, sizeof(data));
 ```
 
-Hàm ghi hỗ trợ 1–2.048 byte và trả số byte sau khi có ACK hợp lệ. Độ dài 0 trả 0. Con trỏ `NULL` với độ dài khác 0 hoặc độ dài vượt 2.048 byte trả `-1`. Chỉ gọi hàm ghi từ task TX. Ở phía nhận, vùng nhớ trả về qua `gpio_link_read(&payload)` được dùng lại ở lần gọi kế tiếp.
+Hàm ghi hỗ trợ 1–2.048 byte và trả số byte sau khi có ACK hợp lệ. Độ dài 0 trả 0. Với độ dài khác 0, hàm trả `-1` nếu chưa khởi tạo, con trỏ dữ liệu là `NULL` hoặc độ dài vượt 2.048 byte. Chỉ gọi hàm ghi từ task TX.
+
+Ở CPU 240 MHz, payload đến 16 byte có thể dùng chế độ nhanh. Sau READY, TX tạo cạnh xuống trên DATA để đồng bộ, rồi hai nhân dùng lịch 52 chu kỳ CPU mỗi bit. RX thu mẫu vào bộ đệm và giải mã, sau đó phát ACK 1 hoặc 2 µs theo SEQ. Nếu lần gửi nhanh lỗi, TX gửi lại bằng DDR và chờ 8 khung thành công liên tiếp trước khi thử nhanh trở lại. Phần dưới mô tả DDR dùng cho mẫu 79 byte.
 
 ## 3. Khung và trình tự truyền
 
