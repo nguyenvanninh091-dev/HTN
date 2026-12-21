@@ -1,5 +1,7 @@
 # Báo cáo thiết kế giao tiếp GPIO giữa hai nhân ESP32
 
+**Ghi chú phiên bản:** Nội dung dưới đây ghi lại thiết kế và phép đo của phiên bản e779811 trước cải tiến. Xem [CAI_TIEN.md](CAI_TIEN.md) để đối chiếu driver mới và kết quả F2 khi nhóm cập nhật báo cáo thực nghiệm.
+
 ## 1. Mô tả bài toán
 
 Thiết kế giao tiếp giữa task TX và task RX chạy trên hai nhân của cùng một bo ESP32. Hai task truyền dữ liệu nhị phân qua dây nối vật lý giữa các chân GPIO. Thiết kế hướng đến goodput cao, kiểm tra tính toàn vẹn của khung và tự điều chỉnh tốc độ theo lỗi quan sát được trên đường truyền.

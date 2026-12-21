@@ -1,5 +1,7 @@
 # Bàn giao giao tiếp GPIO DATA + CLK trên ESP32
 
+**Cập nhật:** Hướng dẫn dưới đây mô tả phiên bản e779811 trước cải tiến. Bản driver tích hợp hiện tại, cách chạy một lượt benchmark và các thay đổi được mô tả tại [CAI_TIEN.md](CAI_TIEN.md).
+
 Bản driver ở commit [e779811](https://github.com/nguyenvanninh091-dev/HTN/commit/e779811) gửi một khung **79 byte** mỗi lần khởi động. Khi kiểm tra trên COM22, cả 5 lượt đều mất **292 µs**, đạt **2,164 Mbit/s** và khớp đủ 79 byte giữa TX và RX.
 
 ## 1. Đấu dây và chạy demo
