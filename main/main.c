@@ -7,44 +7,40 @@
 
 enum { TX_CORE = 0, RX_CORE = 1, TASK_PRIORITY = 5, TASK_STACK_SIZE = 4096 };
 
-static const gpio_link_config_t link_config = {
-    .data_out = GPIO_NUM_4,
-    .data_in = GPIO_NUM_19,
-    .clk_out = GPIO_NUM_18,
-    .clk_in = GPIO_NUM_5,
-    .clock_hz = 3000000,
-};
-
 static void rx_task(void *sender)
 {
     static uint8_t data[GPIO_LINK_MAX_PAYLOAD];
-    ESP_ERROR_CHECK(gpio_link_driver_install(&link_config));
-    // rtos gửi thông báo đánh thức task đang chờ
+    ESP_ERROR_CHECK(gpio_link_driver_install());
     xTaskNotifyGive(sender);
 
     for (;;) {
         int received = gpio_link_read(data, sizeof(data));
-        if (received > 0) {
-            ESP_LOGI("RX", "%.*s", received, (const char *)data);
+        if (received > 0 && sender) {
+            xTaskNotifyGive(sender);
+            sender = NULL;
         }
     }
 }
 
 static void tx_task(void *arg)
 {
-    // data TX
+    (void)arg;
     static const uint8_t data[] = "Nguyen Van Ninh ninh nguyen van ninh van nguyen ninh nguyen van ninh van nguyen";
     const size_t length = sizeof(data) - 1;
 
-    // rtos nhân thông báo từ notifygive bên tx
+    // Wait until RX has installed the driver.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    ESP_LOGI("TX", "%.*s", (int)length, (const char *)data);
 
     int64_t start = esp_timer_get_time();
     int sent = gpio_link_write(data, length);
     int64_t elapsed = esp_timer_get_time() - start;
     if (sent > 0 && elapsed > 0) {
-        ESP_LOGI("goodput", "%" PRIu64 " bit/s", (uint64_t)sent * 8000000 / elapsed);
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        uint64_t goodput = (uint64_t)sent * 8000000ULL / elapsed;
+        unsigned retries = gpio_link_get_tx_retries();
+        ESP_LOGI("gpio_clk", "BENCHMARK PASS payload_bytes=%d elapsed_us=%" PRId64
+                 ", retries=%u, goodput=%" PRIu64 " bit/s",
+                 sent, elapsed, retries, goodput);
     }
     vTaskDelete(NULL);
 }

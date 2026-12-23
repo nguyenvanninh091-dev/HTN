@@ -9,15 +9,20 @@
 #include "esp_rom_sys.h"
 
 static TaskHandle_t receiver;
+static unsigned last_tx_retries;  // Written and read only by the TX task.
 
-esp_err_t gpio_link_driver_install(const gpio_link_config_t *config)
+esp_err_t gpio_link_driver_install(void)
 {
-    if (!config) return ESP_ERR_INVALID_ARG;
     if (receiver) return ESP_ERR_INVALID_STATE;
-    esp_err_t err = gpio_phy_init(config);
+    esp_err_t err = gpio_phy_init();
     if (err != ESP_OK) return err;
     receiver = xTaskGetCurrentTaskHandle();
     return ESP_OK;
+}
+
+unsigned gpio_link_get_tx_retries(void)
+{
+    return last_tx_retries;
 }
 
 int IRAM_ATTR gpio_link_write(const void *data, size_t length)
@@ -26,21 +31,19 @@ int IRAM_ATTR gpio_link_write(const void *data, size_t length)
     static uint8_t frame[FRAME_SIZE];
     if (!length) return 0;
     if (!receiver || !data || length > GPIO_LINK_MAX_PAYLOAD) return -1;
-    const size_t header = length <= SHORT_LEN_MAX ? SHORT_HEADER_BYTES : LONG_HEADER_BYTES;
-    frame[0] = (tx_seq << 7) | (header == SHORT_HEADER_BYTES ? (uint8_t)length : 0);
-    if (header == LONG_HEADER_BYTES) {
-        frame[1] = (uint8_t)length;
-        frame[2] = (uint8_t)(length >> 8);
-    }
-    memcpy(frame + header, data, length);
-    size_t end = header + length;
+    frame[0] = tx_seq << 7;
+    frame[1] = (uint8_t)length;
+    frame[2] = (uint8_t)(length >> 8);
+    memcpy(frame + HEADER_BYTES, data, length);
+    size_t end = HEADER_BYTES + length;
     frame[end] = esp_rom_crc8_le(0, frame, end);
 
     unsigned retries = 0;
     while (!gpio_phy_send(frame, end + CRC_BYTES)) {
-        if (++retries == 1) esp_rom_delay_us(32);
-        else vTaskDelay(retries < 4 ? 1 : pdMS_TO_TICKS(50));
+        ++retries;
+        vTaskDelay(1);
     }
+    last_tx_retries = retries;
     tx_seq ^= 1;
     return (int)length;
 }
@@ -49,11 +52,11 @@ int IRAM_ATTR gpio_link_read(void *data, size_t capacity)
 {
     static uint8_t frame[FRAME_SIZE];
     static int last_seq = -1;
-    static size_t offset, remaining;
     if (!capacity) return 0;
-    if (!data || receiver != xTaskGetCurrentTaskHandle()) return -1;
+    if (!data || capacity < GPIO_LINK_MAX_PAYLOAD ||
+        receiver != xTaskGetCurrentTaskHandle()) return -1;
 
-    while (!remaining) {
+    for (;;) {
         size_t total = gpio_phy_receive(frame);
         if (!total || esp_rom_crc8_le(0, frame, total - CRC_BYTES) != frame[total - CRC_BYTES]) {
             gpio_phy_reject();
@@ -61,15 +64,12 @@ int IRAM_ATTR gpio_link_read(void *data, size_t capacity)
         }
 
         int seq = frame[0] >> 7;
-        gpio_phy_ack(seq);
-        if (seq == last_seq) continue;  // ACK was lost; do not deliver twice.
+        bool new_frame = seq != last_seq;
+        gpio_phy_ack(seq, new_frame);
+        if (!new_frame) continue;
         last_seq = seq;
-        offset = (frame[0] & SHORT_LEN_MAX) ? SHORT_HEADER_BYTES : LONG_HEADER_BYTES;
-        remaining = total - offset - CRC_BYTES;
+        size_t length = total - HEADER_BYTES - CRC_BYTES;
+        memcpy(data, frame + HEADER_BYTES, length);
+        return (int)length;
     }
-    size_t count = remaining < capacity ? remaining : capacity;
-    memcpy(data, frame + offset, count);
-    offset += count;
-    remaining -= count;
-    return (int)count;
 }
