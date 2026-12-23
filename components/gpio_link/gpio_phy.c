@@ -1,5 +1,6 @@
 #include "gpio_phy.h"
 
+#include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
@@ -10,8 +11,7 @@
 #include "soc/gpio_struct.h"
 
 enum {
-    ACK_FAST_WAIT_US = 8, SHORT_ACK_TIMEOUT_US = 64, ACK_TIMEOUT_US = 6000,
-    ACK_WIDTH_US = 2, SHORT_FRAME_MAX_BYTES = 128,
+    ACK_TIMEOUT_US = 16, ACK_WIDTH_US = 2,
     CLOCK_MIN_HZ = 2000000, CLOCK_MAX_HZ = 3000000,
     CLOCK_STEP_HZ = 50000, RECOVERY_FRAMES = 5,
 };
@@ -96,22 +96,17 @@ bool IRAM_ATTR gpio_phy_send(const uint8_t *frame, size_t total)
         }
     }
 
-    bool ack_started = wait_pin(pins.clk_in, false, ACK_FAST_WAIT_US);
+    if (!wait_pin(pins.clk_in, false, ACK_TIMEOUT_US)) goto timeout;
     uint32_t pulse_start = esp_cpu_get_cycle_count();
     REG_WRITE(GPIO_OUT_W1TS_REG, data_mask);
-    if (!ack_started) {
-        portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
-        const uint32_t timeout_us = total <= SHORT_FRAME_MAX_BYTES ? SHORT_ACK_TIMEOUT_US : ACK_TIMEOUT_US;
-        if (!wait_pin(pins.clk_in, false, timeout_us - ACK_FAST_WAIT_US)) return false;
-        pulse_start = esp_cpu_get_cycle_count();
-        irq = portSET_INTERRUPT_MASK_FROM_ISR();
-    }
-    bool ended = wait_pin(pins.clk_in, true, ACK_WIDTH_US + 1);
-    uint32_t pulse = esp_cpu_get_cycle_count() - pulse_start;
+    if (!wait_pin(pins.clk_in, true, ACK_WIDTH_US + 1)) goto timeout;
+    int pulse = esp_cpu_get_cycle_count() - pulse_start;
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
-    const uint32_t target = ACK_WIDTH_US * ticks_per_us;
-    const uint32_t tolerance = ticks_per_us / 2;
-    return ended && pulse >= target - tolerance && pulse <= target + tolerance;
+
+    // ACK hợp lệ khi độ rộng sai lệch tối đa 0,5 µs.
+    int target = ACK_WIDTH_US * ticks_per_us;
+    // true khi xung ack hợp lệ
+    return abs(pulse - target) <= (int)ticks_per_us / 2;
 
 timeout:
     REG_WRITE(GPIO_OUT_W1TS_REG, data_mask);
@@ -125,34 +120,41 @@ static size_t IRAM_ATTR receive_frame(uint8_t *frame, uint32_t delay_cycles)
     const unsigned input = pins.data_in;
     size_t total = SHORT_HEADER_BYTES;
     UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();
-    REG_WRITE(GPIO_OUT_W1TC_REG, 1U << pins.clk_out);
-    bool started = wait_pin(pins.data_in, true, 320);
-    REG_WRITE(GPIO_OUT_W1TS_REG, 1U << pins.clk_out);
+    // bắt tay ready giữa tx rx
+    REG_WRITE(GPIO_OUT_W1TC_REG, clock_mask);
+    bool started = wait_pin(input, true, 320);
+    REG_WRITE(GPIO_OUT_W1TS_REG, clock_mask);
     if (!started) {
         portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
         return 0;
     }
-    // Allow TX to see READY released before the first falling clock edge.
+
     esp_rom_delay_us(1);
-    // Finish each byte before the next edge so TX has time to load its next byte.
+
+    // payload
     for (size_t i = 0; i < total; ++i) {
         uint32_t value = 0, sample = 0;
         unsigned bit = 0;
         do {
             volatile uint32_t *clock = (bit & 1U) ? &GPIO.out_w1ts : &GPIO.out_w1tc;
             *clock = clock_mask;
+
             const uint32_t edge = esp_cpu_get_cycle_count();
+            // đọc giá trị chân input rồi lưu vào bit thứ 7
             value = (value >> 1) | (((sample >> input) & 1U) << 7);
             while ((uint32_t)(esp_cpu_get_cycle_count() - edge) < delay_cycles) {}
             sample = REG_READ(GPIO_IN_REG);
+
         } while (++bit < 8);
+        // lưu nốt bit 7 (MSB) vào value
         value = (value >> 1) | (((sample >> input) & 1U) << 7);
         frame[i] = value;
         if (i == 0) {
             size_t length = value & SHORT_LEN_MAX;
+            // nếu byte dầu là = x0000000 --> Long header
             total = length ? SHORT_HEADER_BYTES + length + CRC_BYTES : LONG_HEADER_BYTES;
         } else if (i == LONG_HEADER_BYTES - 1 && !(frame[0] & SHORT_LEN_MAX)) {
-            size_t length = frame[1] | ((size_t)value << 8);
+            size_t length = frame[1] + frame[2] * 256;
             if (length <= SHORT_LEN_MAX || length > GPIO_LINK_MAX_PAYLOAD) {
                 total = 0;
                 break;
@@ -171,6 +173,7 @@ static void data_isr(void *task)
     if (wake) portYIELD_FROM_ISR();
 }
 
+// khởi tạo gpio , cấu hình ngắt phát hiện START
 esp_err_t gpio_phy_init(const gpio_link_config_t *config)
 {
     const gpio_num_t gpios[] = {config->data_out, config->clk_out, config->data_in, config->clk_in};
@@ -212,6 +215,7 @@ esp_err_t gpio_phy_init(const gpio_link_config_t *config)
     return gpio_intr_disable(pins.data_in);
 }
 
+// chời tín hiệu start tx
 size_t IRAM_ATTR gpio_phy_receive(uint8_t *frame)
 {
     for (;;) {
@@ -236,8 +240,10 @@ void IRAM_ATTR gpio_phy_ack(bool new_frame)
     const uint32_t ack_cycles = ACK_WIDTH_US * ticks_per_us;
     UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();
     uint32_t ack_start = esp_cpu_get_cycle_count();
+    // ckeos clk xuống low
     REG_WRITE(GPIO_OUT_W1TC_REG, 1U << pins.clk_out);
     while (esp_cpu_get_cycle_count() - ack_start < ack_cycles) {}
+    // kéo clk lên high
     REG_WRITE(GPIO_OUT_W1TS_REG, 1U << pins.clk_out);
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
     if (new_frame) {

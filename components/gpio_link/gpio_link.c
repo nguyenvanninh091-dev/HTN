@@ -29,8 +29,8 @@ int IRAM_ATTR gpio_link_write(const void *data, size_t length)
     const size_t header = length <= SHORT_LEN_MAX ? SHORT_HEADER_BYTES : LONG_HEADER_BYTES;
     frame[0] = (tx_seq << 7) | (header == SHORT_HEADER_BYTES ? (uint8_t)length : 0);
     if (header == LONG_HEADER_BYTES) {
-        frame[1] = (uint8_t)length;
-        frame[2] = (uint8_t)(length >> 8);
+        frame[1] = length % 256;
+        frame[2] = length / 256;
     }
     memcpy(frame + header, data, length);
     size_t end = header + length;
