@@ -38,13 +38,13 @@ gpio_clk: BENCHMARK PASS payload_bytes=79 elapsed_us=<thời gian>, retries=<s�
 
 Thời gian đo lấy bằng `esp_timer_get_time()` bao quanh `gpio_link_write()`. Goodput bằng số bit payload chia cho thời gian đo. Khi cần đối chiếu từng byte, có thể tạm thêm `ESP_LOG_BUFFER_HEXDUMP` ở TX và RX ngoài khoảng đo.
 
-Dòng hệ thống `Returned from app_main()` là bình thường. Task RX tiếp tục chờ. Không có lần gửi thứ hai cho đến khi reset hoặc thay đổi ứng dụng.
+Dòng hệ thống `Returned from app_main()` là bình thường sau khi tạo hai task TX và RX. TX kết thúc sau khi gửi, RX tiếp tục chờ. Không có lần gửi thứ hai cho đến khi reset hoặc thay đổi ứng dụng.
 
 ## 4. Bố cục và API
 
 | File | Trách nhiệm |
 | --- | --- |
-| [main.c](main/main.c) | Tạo RX, gửi mẫu từ task chính và in thống kê truyền. |
+| [main.c](main/main.c) | Tạo RX, gửi mẫu từ task TX và in thống kê truyền. |
 | [gpio_link.h](components/gpio_link/include/gpio_link.h) | Giới hạn payload và các hàm công khai. |
 | [gpio_link.c](components/gpio_link/gpio_link.c) | Độ dài, SEQ, CRC-8, gửi lại, loại trùng và đọc nguyên payload. |
 | [gpio_phy.h](components/gpio_link/gpio_phy.h) | Giao diện nội bộ và giới hạn kích thước khung. |
@@ -59,11 +59,11 @@ Dòng hệ thống `Returned from app_main()` là bình thường. Task RX tiế
 | `gpio_link_write(data, length)` | TX chờ ACK hợp lệ rồi trả số byte đã gửi. Trả 0 khi độ dài bằng 0, trả -1 nếu chưa cài, con trỏ không hợp lệ hoặc vượt 2.048 byte. |
 | `gpio_link_read(buffer, capacity)` | Gọi từ đúng task đã cài driver. Chờ dữ liệu, trả số byte đã chép. Buffer phải có ít nhất 2.048 byte. Dung lượng 0 trả 0, sai task hoặc buffer NULL với dung lượng dương trả -1. |
 
-Driver dùng thông báo mặc định của task RX để đánh thức khi có START. Không dùng chung thông báo này cho việc khác. Hai thông báo gửi về task chính trong demo báo RX đã cài xong driver và đã nhận xong khung đầu tiên.
+Driver dùng thông báo mặc định của task RX để đánh thức khi có START. Không dùng chung thông báo này cho việc khác. Hai thông báo gửi về task TX trong demo báo RX đã cài xong driver và đã nhận xong khung đầu tiên.
 
 ## 5. Đổi dữ liệu ứng dụng
 
-Thay hai dòng khai báo `data` và `length` trong `app_main()`. Giữ nguyên lời gọi `gpio_link_write(data, length)`.
+Thay hai dòng khai báo `data` và `length` trong `tx_task()`. Giữ nguyên lời gọi `gpio_link_write(data, length)`.
 
 **Chuỗi 6 byte**, bỏ ký tự kết thúc chuỗi C
 

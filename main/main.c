@@ -5,7 +5,7 @@
 #include "esp_timer.h"
 #include "gpio_link.h"
 
-enum { TX_CORE = 0, RX_CORE = 1, TASK_PRIORITY = 5, RX_STACK_SIZE = 4096 };
+enum { TX_CORE = 0, RX_CORE = 1, TASK_PRIORITY = 5, TASK_STACK_SIZE = 4096 };
 
 static void rx_task(void *sender)
 {
@@ -22,16 +22,13 @@ static void rx_task(void *sender)
     }
 }
 
-void app_main(void)
+static void tx_task(void *arg)
 {
-    _Static_assert(CONFIG_ESP_MAIN_TASK_AFFINITY == TX_CORE, "TX must run on core 0");
+    (void)arg;
     static const uint8_t data[] = "Nguyen Van Ninh ninh nguyen van ninh van nguyen ninh nguyen van ninh van nguyen";
     const size_t length = sizeof(data) - 1;
 
-    vTaskPrioritySet(NULL, TASK_PRIORITY);
-    BaseType_t created = xTaskCreatePinnedToCore(rx_task, "gpio_rx", RX_STACK_SIZE,
-                                                xTaskGetCurrentTaskHandle(), TASK_PRIORITY, NULL, RX_CORE);
-    ESP_ERROR_CHECK(created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    // Wait until RX has installed the driver.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
     int64_t start = esp_timer_get_time();
@@ -45,4 +42,17 @@ void app_main(void)
                  ", retries=%u, goodput=%" PRIu64 " bit/s",
                  sent, elapsed, retries, goodput);
     }
+    vTaskDelete(NULL);
+}
+
+void app_main(void)
+{
+    TaskHandle_t tx_handle;
+    BaseType_t created = xTaskCreatePinnedToCore(tx_task, "gpio_tx", TASK_STACK_SIZE,
+                                                NULL, TASK_PRIORITY, &tx_handle, TX_CORE);
+    ESP_ERROR_CHECK(created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+
+    created = xTaskCreatePinnedToCore(rx_task, "gpio_rx", TASK_STACK_SIZE,
+                                      tx_handle, TASK_PRIORITY, NULL, RX_CORE);
+    ESP_ERROR_CHECK(created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }

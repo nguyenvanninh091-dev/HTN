@@ -1,4 +1,5 @@
-#pragma once
+#ifndef GPIO_LINK_PHY_H
+#define GPIO_LINK_PHY_H
 
 #include <stdbool.h>
 #include "gpio_link.h"
@@ -16,3 +17,5 @@ bool gpio_phy_send(const uint8_t *frame, size_t total);
 size_t gpio_phy_receive(uint8_t *frame);
 void gpio_phy_reject(void);
 void gpio_phy_ack(unsigned seq, bool new_frame);
+
+#endif // GPIO_LINK_PHY_H
