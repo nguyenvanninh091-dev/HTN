@@ -1,4 +1,5 @@
-#pragma once
+#ifndef GPIO_LINK_H
+#define GPIO_LINK_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -31,3 +32,5 @@ int gpio_link_read(void *data, size_t capacity);
 #ifdef __cplusplus
 }
 #endif
+
+#endif // GPIO_LINK_H
