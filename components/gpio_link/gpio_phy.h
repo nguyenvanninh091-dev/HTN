@@ -17,6 +17,6 @@ bool gpio_phy_send(const uint8_t *frame, size_t total);
 // RX must supply FRAME_SIZE bytes. Zero indicates an invalid frame.
 size_t gpio_phy_receive(uint8_t *frame);
 void gpio_phy_reject(void);
-void gpio_phy_ack(unsigned seq, bool new_frame);
+void gpio_phy_ack(bool new_frame);
 
 #endif // GPIO_LINK_PHY_H

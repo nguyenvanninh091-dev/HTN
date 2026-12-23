@@ -61,7 +61,7 @@ int IRAM_ATTR gpio_link_read(void *data, size_t capacity)
         }
 
         int seq = frame[0] >> 7;
-        gpio_phy_ack(seq, seq != last_seq);
+        gpio_phy_ack(seq != last_seq);
         if (seq == last_seq) continue;  // ACK was lost; do not deliver twice.
         last_seq = seq;
         offset = (frame[0] & SHORT_LEN_MAX) ? SHORT_HEADER_BYTES : LONG_HEADER_BYTES;

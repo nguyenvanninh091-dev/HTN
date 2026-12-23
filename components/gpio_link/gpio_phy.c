@@ -11,7 +11,7 @@
 
 enum {
     ACK_FAST_WAIT_US = 8, SHORT_ACK_TIMEOUT_US = 64, ACK_TIMEOUT_US = 6000,
-    ACK_SEQ0_US = 2, ACK_SEQ1_US = 4, IRQ_INTERVAL_BYTES = 128,
+    ACK_WIDTH_US = 2, SHORT_FRAME_MAX_BYTES = 128,
     CLOCK_MIN_HZ = 2000000, CLOCK_MAX_HZ = 3000000,
     CLOCK_STEP_HZ = 50000, RECOVERY_FRAMES = 5,
 };
@@ -22,7 +22,7 @@ static uint32_t sample_cycles;
 static uint32_t target_hz, last_rx_hz;
 static unsigned good_frames;
 
-// Only RX changes the sampling delay, always between frames.
+// số chu kỳ chờ
 static void set_clock(uint32_t hz)
 {
     target_hz = hz;
@@ -45,6 +45,7 @@ static void adjust_clock(bool valid)
     }
 }
 
+// lấy clock hiện tại
 uint32_t gpio_link_rx_clock_hz(void)
 {
     return last_rx_hz;
@@ -65,21 +66,20 @@ bool IRAM_ATTR gpio_phy_send(const uint8_t *frame, size_t total)
 {
     const uint32_t clk_mask = 1U << pins.clk_in, data_mask = 1U << pins.data_out;
     REG_WRITE(GPIO_OUT_W1TC_REG, data_mask);
+    // nếu clk ko kéo xuống 0 thì ko nhận bit START
     if (!wait_pin(pins.clk_in, false, 320)) {
         REG_WRITE(GPIO_OUT_W1TS_REG, data_mask);
         return false;
     }
 
+    // che ngắt
     UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();
+    // đưa data lên 1 --> xác nhận START
     REG_WRITE(GPIO_OUT_W1TS_REG, data_mask);
     if (!wait_pin(pins.clk_in, true, 40)) goto timeout;
     for (size_t i = 0; i < total; ++i) {
-        if (i && i % IRQ_INTERVAL_BYTES == 0) {
-            portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
-            irq = portSET_INTERRUPT_MASK_FROM_ISR();
-        }
         uint8_t value = frame[i];
-        const uint32_t limit = (i % IRQ_INTERVAL_BYTES == 0 ? 256 : 64) * ticks_per_us;
+        const uint32_t limit = (i == 0 ? 256 : 64) * ticks_per_us;
         const uint32_t start = esp_cpu_get_cycle_count();
         uint32_t expected = 0;
         for (unsigned bit = 0; bit < 8; ++bit) {
@@ -87,26 +87,29 @@ bool IRAM_ATTR gpio_phy_send(const uint8_t *frame, size_t total)
             while ((REG_READ(GPIO_IN_REG) & clk_mask) != expected) {
                 if (esp_cpu_get_cycle_count() - start >= limit) goto timeout;
             }
+
+            // xuất bit ra gpio 4
             *output = data_mask;
             expected ^= clk_mask;
+            // truyền LSB first
             value >>= 1;
         }
     }
-    const unsigned width = (frame[0] & 0x80) ? ACK_SEQ1_US : ACK_SEQ0_US;
+
     bool ack_started = wait_pin(pins.clk_in, false, ACK_FAST_WAIT_US);
     uint32_t pulse_start = esp_cpu_get_cycle_count();
     REG_WRITE(GPIO_OUT_W1TS_REG, data_mask);
     if (!ack_started) {
         portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
-        const uint32_t timeout_us = total <= IRQ_INTERVAL_BYTES ? SHORT_ACK_TIMEOUT_US : ACK_TIMEOUT_US;
+        const uint32_t timeout_us = total <= SHORT_FRAME_MAX_BYTES ? SHORT_ACK_TIMEOUT_US : ACK_TIMEOUT_US;
         if (!wait_pin(pins.clk_in, false, timeout_us - ACK_FAST_WAIT_US)) return false;
         pulse_start = esp_cpu_get_cycle_count();
         irq = portSET_INTERRUPT_MASK_FROM_ISR();
     }
-    bool ended = wait_pin(pins.clk_in, true, width + 1);
+    bool ended = wait_pin(pins.clk_in, true, ACK_WIDTH_US + 1);
     uint32_t pulse = esp_cpu_get_cycle_count() - pulse_start;
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
-    const uint32_t target = width * ticks_per_us;
+    const uint32_t target = ACK_WIDTH_US * ticks_per_us;
     const uint32_t tolerance = ticks_per_us / 2;
     return ended && pulse >= target - tolerance && pulse <= target + tolerance;
 
@@ -133,20 +136,16 @@ static size_t IRAM_ATTR receive_frame(uint8_t *frame, uint32_t delay_cycles)
     esp_rom_delay_us(1);
     // Finish each byte before the next edge so TX has time to load its next byte.
     for (size_t i = 0; i < total; ++i) {
-        if (i && i % IRQ_INTERVAL_BYTES == 0) {
-            portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
-            esp_rom_delay_us(64);
-            irq = portSET_INTERRUPT_MASK_FROM_ISR();
-        }
         uint32_t value = 0, sample = 0;
-        for (unsigned bit = 0; bit < 8; ++bit) {
+        unsigned bit = 0;
+        do {
             volatile uint32_t *clock = (bit & 1U) ? &GPIO.out_w1ts : &GPIO.out_w1tc;
             *clock = clock_mask;
             const uint32_t edge = esp_cpu_get_cycle_count();
             value = (value >> 1) | (((sample >> input) & 1U) << 7);
             while ((uint32_t)(esp_cpu_get_cycle_count() - edge) < delay_cycles) {}
             sample = REG_READ(GPIO_IN_REG);
-        }
+        } while (++bit < 8);
         value = (value >> 1) | (((sample >> input) & 1U) << 7);
         frame[i] = value;
         if (i == 0) {
@@ -232,10 +231,9 @@ void gpio_phy_reject(void)
     if (!wait_pin(pins.data_in, true, 320)) vTaskDelay(1);
 }
 
-void IRAM_ATTR gpio_phy_ack(unsigned seq, bool new_frame)
+void IRAM_ATTR gpio_phy_ack(bool new_frame)
 {
-    const unsigned width = seq ? ACK_SEQ1_US : ACK_SEQ0_US;
-    const uint32_t ack_cycles = width * ticks_per_us;
+    const uint32_t ack_cycles = ACK_WIDTH_US * ticks_per_us;
     UBaseType_t irq = portSET_INTERRUPT_MASK_FROM_ISR();
     uint32_t ack_start = esp_cpu_get_cycle_count();
     REG_WRITE(GPIO_OUT_W1TC_REG, 1U << pins.clk_out);
