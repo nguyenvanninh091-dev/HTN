@@ -17,7 +17,7 @@ typedef struct {
     gpio_num_t data_in;
     gpio_num_t clk_out;
     gpio_num_t clk_in;
-    uint32_t clock_hz;  // Fixed DDR target, one bit per edge
+    uint32_t clock_hz;  // Initial and maximum DDR clock target, 2 to 3 MHz.
 } gpio_link_config_t;
 
 /** Install once from the RX task. Its task notification is used for incoming START. */
@@ -28,6 +28,9 @@ int gpio_link_write(const void *data, size_t length);
 
 /** Single RX task. Blocks for data. A short read leaves the remainder for the next call. */
 int gpio_link_read(void *data, size_t capacity);
+
+/** RX task only. Configured clock target for the last received frame, not measured frequency. */
+uint32_t gpio_link_rx_clock_hz(void);
 
 #ifdef __cplusplus
 }

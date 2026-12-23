@@ -12,11 +12,43 @@
 enum {
     ACK_FAST_WAIT_US = 8, SHORT_ACK_TIMEOUT_US = 64, ACK_TIMEOUT_US = 6000,
     ACK_SEQ0_US = 2, ACK_SEQ1_US = 4, IRQ_INTERVAL_BYTES = 128,
+    CLOCK_MIN_HZ = 2000000, CLOCK_MAX_HZ = 3000000,
+    CLOCK_STEP_HZ = 50000, RECOVERY_FRAMES = 5,
 };
 
 static uint32_t ticks_per_us;
 static gpio_link_config_t pins;
 static uint32_t sample_cycles;
+static uint32_t target_hz, last_rx_hz;
+static unsigned good_frames;
+
+// Only RX changes the sampling delay, always between frames.
+static void set_clock(uint32_t hz)
+{
+    target_hz = hz;
+    sample_cycles = (ticks_per_us * 1000000 + hz) / (2 * hz);
+    good_frames = 0;
+}
+
+// điều chỉnh clock khi dây dài
+static void adjust_clock(bool valid)
+{
+    if (!valid) {
+        good_frames = 0;
+        if (target_hz > CLOCK_MIN_HZ) {
+            uint32_t next = target_hz - CLOCK_STEP_HZ;
+            set_clock(next > CLOCK_MIN_HZ ? next : CLOCK_MIN_HZ);
+        }
+    } else if (target_hz < pins.clock_hz && ++good_frames >= RECOVERY_FRAMES) {
+        uint32_t next = target_hz + CLOCK_STEP_HZ;
+        set_clock(next < pins.clock_hz ? next : pins.clock_hz);
+    }
+}
+
+uint32_t gpio_link_rx_clock_hz(void)
+{
+    return last_rx_hz;
+}
 
 static bool IRAM_ATTR wait_pin(gpio_num_t pin, bool high, uint32_t timeout_us)
 {
@@ -153,9 +185,9 @@ esp_err_t gpio_phy_init(const gpio_link_config_t *config)
     }
 
     uint32_t hz = config->clock_hz;
-    if (!hz || hz > 4000000) return ESP_ERR_INVALID_ARG;
+    if (hz < CLOCK_MIN_HZ || hz > CLOCK_MAX_HZ) return ESP_ERR_INVALID_ARG;
     ticks_per_us = esp_rom_get_cpu_ticks_per_us();
-    sample_cycles = (ticks_per_us * 1000000 + hz) / (2 * hz);
+    set_clock(hz);
 
     pins = *config;
     gpio_config_t io = {
@@ -196,10 +228,11 @@ size_t IRAM_ATTR gpio_phy_receive(uint8_t *frame)
 
 void gpio_phy_reject(void)
 {
+    adjust_clock(false);
     if (!wait_pin(pins.data_in, true, 320)) vTaskDelay(1);
 }
 
-void IRAM_ATTR gpio_phy_ack(unsigned seq)
+void IRAM_ATTR gpio_phy_ack(unsigned seq, bool new_frame)
 {
     const unsigned width = seq ? ACK_SEQ1_US : ACK_SEQ0_US;
     const uint32_t ack_cycles = width * ticks_per_us;
@@ -209,4 +242,8 @@ void IRAM_ATTR gpio_phy_ack(unsigned seq)
     while (esp_cpu_get_cycle_count() - ack_start < ack_cycles) {}
     REG_WRITE(GPIO_OUT_W1TS_REG, 1U << pins.clk_out);
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
+    if (new_frame) {
+        last_rx_hz = target_hz;
+        adjust_clock(true);
+    }
 }

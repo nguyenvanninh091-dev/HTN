@@ -25,7 +25,8 @@ static void rx_task(void *sender)
     for (;;) {
         int received = gpio_link_read(data, sizeof(data));
         if (received > 0) {
-            ESP_LOGI("RX", "%.*s", received, (const char *)data);
+            ESP_LOGI("RX", "%.*s | clk_target_hz=%" PRIu32,
+                     received, (const char *)data, gpio_link_rx_clock_hz());
         }
     }
 }
@@ -36,17 +37,18 @@ static void tx_task(void *arg)
     static const uint8_t data[] = "Nguyen Van Ninh ninh nguyen van ninh van nguyen ninh nguyen van ninh van nguyen";
     const size_t length = sizeof(data) - 1;
 
-    // rtos nhân thông báo từ notifygive bên tx
+    // Chờ RX cài đặt driver.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    ESP_LOGI("TX", "%.*s", (int)length, (const char *)data);
-
-    int64_t start = esp_timer_get_time();
-    int sent = gpio_link_write(data, length);
-    int64_t elapsed = esp_timer_get_time() - start;
-    if (sent > 0 && elapsed > 0) {
-        ESP_LOGI("goodput", "%" PRIu64 " bit/s", (uint64_t)sent * 8000000 / elapsed);
+    for (;;) {
+        ESP_LOGI("TX", "%.*s", (int)length, (const char *)data);
+        int64_t start = esp_timer_get_time();
+        int sent = gpio_link_write(data, length);
+        int64_t elapsed = esp_timer_get_time() - start;
+        if (sent > 0 && elapsed > 0) {
+            ESP_LOGI("goodput", "%" PRIu64 " bit/s", (uint64_t)sent * 8000000 / elapsed);
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
     }
-    vTaskDelete(NULL);
 }
 
 void app_main(void)
