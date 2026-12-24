@@ -20,6 +20,16 @@ static uint32_t ticks_per_us;
 static gpio_link_config_t pins;
 static uint32_t sample_cycles;
 static uint32_t target_hz, last_rx_hz;
+static uint32_t header_ack_cycles;
+static gpio_link_clock_stats_t stats;
+
+gpio_link_clock_stats_t gpio_link_take_clock_stats(void)
+{
+    stats.last = target_hz;
+    gpio_link_clock_stats_t result = stats;
+    stats = (gpio_link_clock_stats_t){ .first = target_hz };
+    return result;
+}
 
 // số chu kỳ chờ
 static void set_clock(uint32_t hz)
@@ -45,6 +55,12 @@ static bool IRAM_ATTR wait_pin(gpio_num_t pin, bool high, uint32_t timeout_us)
     return false;
 }
 
+uint32_t gpio_link_header_ack_ns(void)
+{
+    if (!ticks_per_us) return 0;
+    return ((uint64_t)header_ack_cycles * 1000 + ticks_per_us / 2) / ticks_per_us;
+}
+
 bool IRAM_ATTR gpio_phy_send(const uint8_t *frame, size_t total)
 {
     const uint32_t clk_mask = 1U << pins.clk_in, data_mask = 1U << pins.data_out;
@@ -60,12 +76,22 @@ bool IRAM_ATTR gpio_phy_send(const uint8_t *frame, size_t total)
     // đưa data lên 1 --> xác nhận START
     REG_WRITE(GPIO_OUT_W1TS_REG, data_mask);
     if (!wait_pin(pins.clk_in, true, 40)) goto timeout;
+    // Cạnh xuống đầu tiên sau READY yêu cầu bit 0 của header.
+    volatile uint32_t *first = (frame[0] & 1U) ? &GPIO.out_w1ts : &GPIO.out_w1tc;
+    const uint32_t ready = esp_cpu_get_cycle_count();
+    const uint32_t first_limit = 256 * ticks_per_us;
+    while (REG_READ(GPIO_IN_REG) & clk_mask) {
+        if (esp_cpu_get_cycle_count() - ready >= first_limit) goto timeout;
+    }
+    uint32_t header_start = esp_cpu_get_cycle_count();
+    *first = data_mask;
     for (size_t i = 0; i < total; ++i) {
-        uint8_t value = frame[i];
+        unsigned bit = i == 0 ? 1 : 0;
+        uint8_t value = frame[i] >> bit;
         const uint32_t limit = (i == 0 ? 256 : 64) * ticks_per_us;
-        const uint32_t start = esp_cpu_get_cycle_count();
-        uint32_t expected = 0;
-        for (unsigned bit = 0; bit < 8; ++bit) {
+        const uint32_t start = i == 0 ? ready : esp_cpu_get_cycle_count();
+        uint32_t expected = i == 0 ? clk_mask : 0;
+        for (; bit < 8; ++bit) {
             volatile uint32_t *output = (value & 1U) ? &GPIO.out_w1ts : &GPIO.out_w1tc;
             while ((REG_READ(GPIO_IN_REG) & clk_mask) != expected) {
                 if (esp_cpu_get_cycle_count() - start >= limit) goto timeout;
@@ -83,13 +109,15 @@ bool IRAM_ATTR gpio_phy_send(const uint8_t *frame, size_t total)
     uint32_t pulse_start = esp_cpu_get_cycle_count();
     REG_WRITE(GPIO_OUT_W1TS_REG, data_mask);
     if (!wait_pin(pins.clk_in, true, ACK_WIDTH_US + 1)) goto timeout;
-    int pulse = esp_cpu_get_cycle_count() - pulse_start;
+    uint32_t ack_end = esp_cpu_get_cycle_count();
+    int pulse = ack_end - pulse_start;
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
 
     // ACK hợp lệ khi độ rộng sai lệch tối đa 0,5 µs.
     int target = ACK_WIDTH_US * ticks_per_us;
-    // true khi xung ack hợp lệ
-    return abs(pulse - target) <= (int)ticks_per_us / 2;
+    if (abs(pulse - target) > (int)ticks_per_us / 2) return false;
+    header_ack_cycles = ack_end - header_start;
+    return true;
 
 timeout:
     REG_WRITE(GPIO_OUT_W1TS_REG, data_mask);
@@ -173,6 +201,7 @@ esp_err_t gpio_phy_init(const gpio_link_config_t *config)
     if (hz < CLOCK_MIN_HZ || hz > CLOCK_MAX_HZ) return ESP_ERR_INVALID_ARG;
     ticks_per_us = esp_rom_get_cpu_ticks_per_us();
     set_clock(hz);
+    stats = (gpio_link_clock_stats_t){ .first = hz };
 
     pins = *config;
     gpio_config_t io = {
@@ -198,7 +227,7 @@ esp_err_t gpio_phy_init(const gpio_link_config_t *config)
     return gpio_intr_disable(pins.data_in);
 }
 
-// chời tín hiệu start tx
+// Chờ START bằng thăm dò, sau 1 ms chuyển sang ngắt GPIO.
 size_t IRAM_ATTR gpio_phy_receive(uint8_t *frame)
 {
     for (;;) {
@@ -217,6 +246,7 @@ void gpio_phy_reject(void)
     if (target_hz > CLOCK_MIN_HZ) {
         uint32_t next = target_hz - CLOCK_STEP_HZ;
         set_clock(next > CLOCK_MIN_HZ ? next : CLOCK_MIN_HZ);
+        ++stats.down;
     }
     if (!wait_pin(pins.data_in, true, 320)) vTaskDelay(1);
 }

@@ -13,9 +13,11 @@ static TaskHandle_t receiver;
 esp_err_t gpio_link_driver_install(const gpio_link_config_t *config)
 {
     if (!config) return ESP_ERR_INVALID_ARG;
+    // receiver = null --> chưa khởi tạo
     if (receiver) return ESP_ERR_INVALID_STATE;
     esp_err_t err = gpio_phy_init(config);
     if (err != ESP_OK) return err;
+    // lưu rx_task vào receiver
     receiver = xTaskGetCurrentTaskHandle();
     return ESP_OK;
 }
@@ -62,7 +64,7 @@ int IRAM_ATTR gpio_link_read(void *data, size_t capacity)
 
         int seq = frame[0] >> 7;
         gpio_phy_ack(seq != last_seq);
-        if (seq == last_seq) continue;  // ACK was lost; do not deliver twice.
+        if (seq == last_seq) continue;  
         last_seq = seq;
         offset = (frame[0] & SHORT_LEN_MAX) ? SHORT_HEADER_BYTES : LONG_HEADER_BYTES;
         remaining = total - offset - CRC_BYTES;

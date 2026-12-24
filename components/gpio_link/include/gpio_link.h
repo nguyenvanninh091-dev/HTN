@@ -26,11 +26,23 @@ esp_err_t gpio_link_driver_install(const gpio_link_config_t *config);
 /** Single TX task. Blocks until ACK. Returns byte count or -1 on invalid input. */
 int gpio_link_write(const void *data, size_t length);
 
+/** TX only. First header clock edge through ACK end of the last successful attempt. */
+uint32_t gpio_link_header_ack_ns(void);
+
 /** Single RX task. Blocks for data. A short read leaves the remainder for the next call. */
 int gpio_link_read(void *data, size_t capacity);
 
 /** RX task only. Configured clock target for the last received frame, not measured frequency. */
 uint32_t gpio_link_rx_clock_hz(void);
+
+typedef struct {
+    uint32_t first, last;
+    unsigned down;
+} gpio_link_clock_stats_t;
+
+/** RX only. Return target Hz and changes since the previous call or install.
+ *  The next interval starts at the current target. Adaptation is unchanged. */
+gpio_link_clock_stats_t gpio_link_take_clock_stats(void);
 
 #ifdef __cplusplus
 }

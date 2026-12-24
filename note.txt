@@ -1,0 +1,60 @@
+﻿
+
+#rút ra cắm lại 
+I (771) bench: PASS round=1 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983441 goodput=2221337 bit/s
+I (771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (1761) bench: PASS round=2 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (1771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (2761) bench: PASS round=3 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (2771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (7241) bench: PASS round=4 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983790 goodput=2221336 bit/s
+I (7241) bench: clk_target_hz first=3000000 last=3000000 down=5
+I (8231) bench: PASS round=5 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (8241) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (9231) bench: PASS round=6 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (9241) bench: clk_target_hz first=3000000 last=3000000 down=0
+
+#1m9
+
+I (771) bench: PASS round=1 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983441 goodput=2221337 bit/s
+I (771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (1761) bench: PASS round=2 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (1771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (2761) bench: PASS round=3 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (2771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (3761) bench: PASS round=4 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (3771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (4761) bench: PASS round=5 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (4771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (5761) bench: PASS round=6 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (5771) bench: clk_target_hz first=3000000 last=3000000 down=0
+
+#1m25
+
+I (771) bench: PASS round=1 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983441 goodput=2221337 bit/s
+I (771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (1761) bench: PASS round=2 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (1771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (2761) bench: PASS round=3 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (2771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (3761) bench: PASS round=4 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (3771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (4761) bench: PASS round=5 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (4771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (5761) bench: PASS round=6 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (5771) bench: clk_target_hz first=3000000 last=3000000 down=0
+
+#20cm
+
+I (771) bench: PASS round=1 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983441 goodput=2221337 bit/s
+I (771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (1761) bench: PASS round=2 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (1771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (2761) bench: PASS round=3 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (2771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (3761) bench: PASS round=4 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (3771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (4761) bench: PASS round=5 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (4771) bench: clk_target_hz first=3000000 last=3000000 down=0
+I (5761) bench: PASS round=6 frames=1000 matched=1000 mismatches=0 bytes/frame=128 total_header_to_ack_ns=460983554 goodput=2221337 bit/s
+I (5771) bench: clk_target_hz first=3000000 last=3000000 down=0
