@@ -13,36 +13,19 @@
 enum {
     ACK_TIMEOUT_US = 16, ACK_WIDTH_US = 2,
     CLOCK_MIN_HZ = 2000000, CLOCK_MAX_HZ = 3000000,
-    CLOCK_STEP_HZ = 50000, RECOVERY_FRAMES = 5,
+    CLOCK_STEP_HZ = 50000,
 };
 
 static uint32_t ticks_per_us;
 static gpio_link_config_t pins;
 static uint32_t sample_cycles;
 static uint32_t target_hz, last_rx_hz;
-static unsigned good_frames;
 
 // số chu kỳ chờ
 static void set_clock(uint32_t hz)
 {
     target_hz = hz;
     sample_cycles = (ticks_per_us * 1000000 + hz) / (2 * hz);
-    good_frames = 0;
-}
-
-// điều chỉnh clock khi dây dài
-static void adjust_clock(bool valid)
-{
-    if (!valid) {
-        good_frames = 0;
-        if (target_hz > CLOCK_MIN_HZ) {
-            uint32_t next = target_hz - CLOCK_STEP_HZ;
-            set_clock(next > CLOCK_MIN_HZ ? next : CLOCK_MIN_HZ);
-        }
-    } else if (target_hz < pins.clock_hz && ++good_frames >= RECOVERY_FRAMES) {
-        uint32_t next = target_hz + CLOCK_STEP_HZ;
-        set_clock(next < pins.clock_hz ? next : pins.clock_hz);
-    }
 }
 
 // lấy clock hiện tại
@@ -231,7 +214,10 @@ size_t IRAM_ATTR gpio_phy_receive(uint8_t *frame)
 
 void gpio_phy_reject(void)
 {
-    adjust_clock(false);
+    if (target_hz > CLOCK_MIN_HZ) {
+        uint32_t next = target_hz - CLOCK_STEP_HZ;
+        set_clock(next > CLOCK_MIN_HZ ? next : CLOCK_MIN_HZ);
+    }
     if (!wait_pin(pins.data_in, true, 320)) vTaskDelay(1);
 }
 
@@ -248,6 +234,9 @@ void IRAM_ATTR gpio_phy_ack(bool new_frame)
     portCLEAR_INTERRUPT_MASK_FROM_ISR(irq);
     if (new_frame) {
         last_rx_hz = target_hz;
-        adjust_clock(true);
+        if (target_hz < pins.clock_hz) {
+            uint32_t next = target_hz + CLOCK_STEP_HZ;
+            set_clock(next < pins.clock_hz ? next : pins.clock_hz);
+        }
     }
 }

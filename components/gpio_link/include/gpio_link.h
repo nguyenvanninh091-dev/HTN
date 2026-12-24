@@ -17,7 +17,7 @@ typedef struct {
     gpio_num_t data_in;
     gpio_num_t clk_out;
     gpio_num_t clk_in;
-    uint32_t clock_hz;  // Initial and maximum DDR clock target, 2 to 3 MHz.
+    uint32_t clock_hz;  // Initial and maximum DDR target, 2 to 3 MHz.
 } gpio_link_config_t;
 
 /** Install once from the RX task. Its task notification is used for incoming START. */
